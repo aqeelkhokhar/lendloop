@@ -1,0 +1,29 @@
+# Ports are bound to this computer only.
+services:
+  n8n:
+    image: n8nio/n8n:3.7.6
+    ports: ["127.0.0.1:5678:5678"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?run "npm run n8n:setup" first}
+      GENERIC_TIMEZONE: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false" # plain http on localhost
+      # Workflows cannot read this container's environment.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      # Runs contain names and emails: keep failures for 3 days, successes not at all.
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "72"
+    volumes: ["n8n_data:/home/node/.n8n"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+
+  # Catches every email locally. Read them at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.31.3
+    ports: ["127.0.0.1:8025:8025"]
+    restart: unless-stopped
+
+volumes:
+  n8n_data:

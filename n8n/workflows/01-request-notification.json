@@ -1,0 +1,370 @@
+{
+  "id": "lendloopNotify01",
+  "name": "LendLoop: request notification",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-notification",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "e64900c9-002c-5d63-9bb7-18bff0dce88d",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "2143dc68-128c-5af0-982a-9a1b2831f898"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The signature covers the exact bytes Convex sent, so read the raw body.\nconst item = $input.first();\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\nconst headers = item.json.headers;\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\nconst received = String(headers['x-lendloop-signature'] ?? '');\nconst path = '/webhook/lendloop-notification';\nreturn [{ json: { raw, timestamp, received, message: `${timestamp}.POST.${path}.${raw}` } }];"
+      },
+      "id": "d20d6c17-5619-5195-8a4b-c7c0cf74ca9d",
+      "name": "Read raw body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.message }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "id": "8495a1b0-c937-5a9b-8ed3-b9bd21e2f14e",
+      "name": "Expected signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "lendloopWebhook",
+          "name": "LendLoop webhook secret (Convex to n8n)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const { raw, timestamp, received, signature } = $input.first().json;\n\n// Compare every character so the time taken does not reveal a partial match.\nlet diff = received.length ^ signature.length;\nfor (let i = 0; i < signature.length; i++) {\n  diff |= signature.charCodeAt(i) ^ (received.charCodeAt(i) || 0);\n}\nconst fresh = /^\\d{13}$/.test(timestamp) && Math.abs(Date.now() - Number(timestamp)) <= 5 * 60 * 1000;\nif (diff !== 0 || !fresh) return [{ json: { valid: false, isNew: false } }];\n\nconst event = JSON.parse(raw);\n// Convex retries when an answer gets lost. An event that was already sent is\n// acknowledged again, but not emailed again.\nconst sent = $getWorkflowStaticData('global').sent ?? {};\nreturn [{ json: { valid: true, isNew: !sent[event.eventKey], event } }];"
+      },
+      "id": "8d02d785-2be3-5731-b4d7-4dcc34b8fe4e",
+      "name": "Verify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6dfeafc1-6241-5713-87ba-27826a6929d6",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fb77e05e-bfe2-5a17-9ffd-17fcb9c7a337",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8dc726de-0bef-5d92-9a96-4c88425a2541",
+              "leftValue": "={{ $json.isNew }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2364bb43-dcbd-576d-8dcb-bf3ca0a53dbf",
+      "name": "Not sent before?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { event } = $input.first().json;\nconst range = `${event.startDate} to ${event.endDate}`;\nconst messages = {\n  request_created: ['New borrow request', `Someone would like to borrow your \"${event.tool}\" from ${range}. Open Incoming requests in LendLoop to answer.`],\n  request_cancelled: ['Borrow request cancelled', `The request for your \"${event.tool}\" (${range}) was cancelled.`],\n  request_approved: ['Your request was approved', `You can borrow \"${event.tool}\" from ${range}.`],\n  request_declined: ['Your request was declined', `Your request for \"${event.tool}\" (${range}) was declined.`],\n  loan_returned: ['Return confirmed', `The owner confirmed that \"${event.tool}\" is back. Thank you!`],\n};\nconst message = messages[event.kind];\nif (!message) throw new Error('Unknown notification kind');\nreturn [{ json: { eventKey: event.eventKey, to: event.to, subject: message[0], text: `Hi ${event.name},\\n\\n${message[1]}\\n\\nLendLoop` } }];"
+      },
+      "id": "5aa68b7e-c3ff-5806-ada6-3195aa6034b5",
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7dd9aefc-2429-5d4e-9920-b9c5f94a82c3",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        -200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "lendloopSmtp",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const { eventKey } = $('Compose message').first().json;\nconst store = $getWorkflowStaticData('global');\nconst weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;\nstore.sent = Object.fromEntries(Object.entries(store.sent ?? {}).filter(([, at]) => at > weekAgo));\nstore.sent[eventKey] = Date.now();\nreturn [{ json: { ok: true } }];"
+      },
+      "id": "ca304bae-2002-585c-8459-3f46e5f86802",
+      "name": "Remember event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true }",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "bb5e89bf-3105-5317-8a78-595a55e73424",
+      "name": "Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true, \"duplicate\": true }",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "84d5050e-4419-551f-9eac-b511ae8be29a",
+      "name": "Already sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"Invalid signature\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "4c7c2168-82d2-580d-b61c-136eb953ceb3",
+      "name": "Rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Read raw body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read raw body": {
+      "main": [
+        [
+          {
+            "node": "Expected signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expected signature": {
+      "main": [
+        [
+          {
+            "node": "Verify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Not sent before?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not sent before?": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Remember event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember event": {
+      "main": [
+        [
+          {
+            "node": "Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "lendloopErrors03"
+  },
+  "pinData": {}
+}

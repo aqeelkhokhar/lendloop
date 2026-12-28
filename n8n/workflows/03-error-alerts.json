@@ -1,0 +1,65 @@
+{
+  "id": "lendloopErrors03",
+  "name": "LendLoop: error alerts",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "6b5c762b-b220-574f-aa14-a7d33a91b3ef",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "ops@lendloop.local",
+        "subject": "=n8n run failed: {{ $json.workflow.name }}",
+        "emailFormat": "text",
+        "text": "=Workflow: {{ $json.workflow.name }}\nStep: {{ $json.execution?.lastNodeExecuted ?? \"trigger\" }}\nExecution: {{ $json.execution?.id ?? \"none\" }}\nError: {{ $json.execution?.error?.message ?? $json.trigger?.error?.message ?? \"unknown\" }}\n\nNo personal data is included. Open the execution in n8n for details.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "560149ae-9563-594f-ae49-19ad5eb3e57c",
+      "name": "Email the operator",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "lendloopSmtp",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Email the operator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "pinData": {}
+}

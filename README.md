@@ -9,7 +9,7 @@ A tool-lending board for a neighborhood. Neighbors list tools, ask to borrow the
 You need Node 22 or newer, Docker, and a free [Clerk](https://clerk.com) app. Convex can run on your computer without an account.
 
 1. **Install:** `npm install`, then `cp .env.example .env.local`
-2. **Clerk:** in the dashboard, copy the two API keys into `.env.local`. Then add a JWT template named exactly `convex` with these claims:
+2. **Clerk:** in the dashboard, copy the two API keys into `.env.local`. Under User & authentication > User model, require first and last name, because neighbors see each other's first name. Then add a JWT template named exactly `convex` with these claims:
 
    ```json
    {
